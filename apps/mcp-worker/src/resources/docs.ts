@@ -294,7 +294,7 @@ Also: \`GET /organizations/{slug}/audit/export\` returns NDJSON for SIEM pull/ba
 
 ## Signature Verification
 
-Deliveries include \`X-Seal-Signature: sha256=<hex>\` — HMAC-SHA256 of the **raw JSON body** using your endpoint secret (not your \`seal_…\` API key). Also: \`X-Seal-Event\`, \`X-Seal-Delivery-Id\`.
+Deliveries include \`X-Seal-Signature: sha256=<hex>\` — HMAC-SHA256 of the **raw JSON body** using your endpoint secret (not your \`seal_…\` API key). Also \`X-Seal-Timestamped-Signature: t=<unix>,v1=<hex>\` — HMAC-SHA256 of \`\${t}.\${rawBody}\` with the same secret (Stripe-style). Also: \`X-Seal-Event\`, \`X-Seal-Delivery-Id\`.
 
 Use \`verifySealWebhookSignature\` from \`@vortex-api/seal\` (see \`packages/sdk/examples/webhook-handler.mjs\` and docs.seal.nyc/webhooks/verification).
 

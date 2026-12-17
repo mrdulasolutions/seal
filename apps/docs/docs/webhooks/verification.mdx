@@ -5,18 +5,25 @@ description: Verify webhook authenticity using HMAC-SHA256 signatures
 
 # Signature Verification
 
-Seal signs each webhook delivery with **HMAC-SHA256 over the raw JSON body**.
-The digest is sent as `X-Seal-Signature: sha256=<hex>`.
+Seal signs each webhook delivery with **HMAC-SHA256**. Every delivery includes
+two complementary signatures over the same raw JSON body:
+
+- **Legacy:** `X-Seal-Signature: sha256=<hex>` — HMAC of the raw body alone
+- **Timestamped (Stripe-style):** `X-Seal-Timestamped-Signature: t=<unix>,v1=<hex>` —
+  HMAC of the string `` `${t}.${rawBody}` ``
 
 Always verify before processing. The [`@vortex-api/seal`](https://www.npmjs.com/package/@vortex-api/seal)
 SDK exports `verifySealWebhookSignature`, `parseSealWebhookEnvelope`, and
-`readSealWebhookHeaders` (see `packages/sdk/examples/webhook-handler.mjs`).
+`readSealWebhookHeaders` for the legacy header (see `packages/sdk/examples/webhook-handler.mjs`).
+Receivers that expect a Stripe-style header should verify
+`X-Seal-Timestamped-Signature` as shown below.
 
 ## Headers
 
 | Header | Description |
 | ------ | ----------- |
 | `X-Seal-Signature` | `sha256=` + 64-char hex HMAC of the **raw** POST body |
+| `X-Seal-Timestamped-Signature` | `t=<unix seconds>,v1=` + 64-char hex HMAC of `` `${t}.${rawBody}` `` |
 | `X-Seal-Event` | Event type (e.g. `document.completed`) |
 | `X-Seal-Delivery-Id` | Delivery attempt id (idempotency / logging) |
 | `Content-Type` | `application/json` |
@@ -86,6 +93,44 @@ function verifySealWebhook(
     Buffer.from(signatureHeader),
     Buffer.from(expected)
   );
+}
+```
+
+## Timestamped signature (Stripe-style)
+
+Use this when your receiver verifies `t=<unix>,v1=<hex>` over `` `${t}.${rawBody}` ``
+(same webhook signing secret as `X-Seal-Signature`). Each delivery attempt mints a
+fresh `t`; retries of the same attempt reuse that `t`.
+
+```typescript
+import { createHmac, timingSafeEqual } from "crypto";
+
+function verifySealTimestampedSignature(
+  rawPayload: string,
+  header: string | undefined,
+  secret: string,
+  toleranceSeconds = 300
+): boolean {
+  if (!header) return false;
+  const parts = Object.fromEntries(
+    header.split(",").map((p) => {
+      const i = p.indexOf("=");
+      return [p.slice(0, i), p.slice(i + 1)];
+    })
+  );
+  const t = parts.t;
+  const v1 = parts.v1;
+  if (!t || !v1 || !/^\d+$/.test(t) || !/^[a-f0-9]{64}$/i.test(v1)) {
+    return false;
+  }
+  const age = Math.abs(Math.floor(Date.now() / 1000) - Number(t));
+  if (age > toleranceSeconds) return false;
+
+  const expected = createHmac("sha256", secret)
+    .update(`${t}.${rawPayload}`)
+    .digest("hex");
+  if (v1.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(v1), Buffer.from(expected));
 }
 ```
 

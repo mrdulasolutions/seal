@@ -1081,9 +1081,10 @@ tags:
       Subscribe HTTPS endpoints to document/recipient/template/audit events.
       Deliveries are POST requests with JSON body `{ eventId, eventType, timestamp,
       payloadMode, data }`, headers `X-Seal-Signature: sha256=<hmac-hex>` (HMAC-SHA256
-      of the raw body with your endpoint secret), `X-Seal-Event`, and
-      `X-Seal-Delivery-Id`. Verify with `@vortex-api/seal` (`verifySealWebhookSignature`)
-      or see `/docs/webhooks/verification`.
+      of the raw body with your endpoint secret), `X-Seal-Timestamped-Signature:
+      t=<unix>,v1=<hmac-hex>` (HMAC-SHA256 of `${t}.${rawBody}` with the same secret),
+      `X-Seal-Event`, and `X-Seal-Delivery-Id`. Verify with `@vortex-api/seal`
+      (`verifySealWebhookSignature`) or see `/docs/webhooks/verification`.
   - name: Members
     description: Who is in this organization
   - name: Settings
