@@ -116,7 +116,8 @@ const { secret } = await response.json();
 ### 2. Handle Webhook Requests
 
 See [Signature Verification](/docs/webhooks/verification) — use `verifySealWebhookSignature`
-from `@vortex-api/seal` on the **raw** POST body (`X-Seal-Signature: sha256=…`).
+from `@vortex-api/seal` on the **raw** POST body (`X-Seal-Signature: sha256=…`), or verify
+the Stripe-style `X-Seal-Timestamped-Signature: t=<unix>,v1=<hex>` over `` `${t}.${rawBody}` ``.
 
 ## Best Practices
 

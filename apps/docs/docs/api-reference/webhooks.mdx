@@ -365,12 +365,13 @@ Seal POSTs JSON to your URL with:
 | ------ | ----- |
 | `Content-Type` | `application/json` |
 | `X-Seal-Signature` | `sha256=` + HMAC-SHA256 hex of the **raw body** |
+| `X-Seal-Timestamped-Signature` | `t=<unix seconds>,v1=` + HMAC-SHA256 hex of `` `${t}.${rawBody}` `` (Stripe-style; same secret) |
 | `X-Seal-Event` | Event type (e.g. `document.completed`) |
 | `X-Seal-Delivery-Id` | Delivery attempt id |
 
 Body shape: `eventId`, `eventType`, `timestamp`, `payloadMode`, `data` (see OpenAPI `WebhookDeliveryPayload` at `/reference`).
 
-Verify deliveries with `verifySealWebhookSignature` and `parseSealWebhookEnvelope` from [`@vortex-api/seal`](https://www.npmjs.com/package/@vortex-api/seal). Full guide: [Signature Verification](/docs/webhooks/verification). Example handler: `packages/sdk/examples/webhook-handler.mjs` in the Seal repo.
+Verify the legacy header with `verifySealWebhookSignature` and `parseSealWebhookEnvelope` from [`@vortex-api/seal`](https://www.npmjs.com/package/@vortex-api/seal), or verify `X-Seal-Timestamped-Signature` as HMAC of `` `${t}.${rawBody}` ``. Full guide: [Signature Verification](/docs/webhooks/verification). Example handler: `packages/sdk/examples/webhook-handler.mjs` in the Seal repo.
 
 ## Next Steps
 

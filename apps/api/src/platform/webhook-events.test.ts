@@ -5,11 +5,31 @@ import { describe, expect, it } from "vitest";
 import { createD1 } from "../global/db.js";
 import { organization, webhookDeliveries, webhooks } from "../global/schema.js";
 import {
+  buildTimestampedWebhookSignature,
   deliverToWebhook,
   emitWebhookEvent,
   processWebhookDeliveries,
   retryWebhookDelivery,
 } from "./webhook-events.js";
+
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    encoder.encode(message)
+  );
+  return Array.from(new Uint8Array(signature))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
 
 async function seedOrg() {
   const db = createD1(env.D1);
@@ -306,12 +326,64 @@ describe("webhook-events", () => {
         const headers = init?.headers as Record<string, string>;
         const signature = headers?.["X-Seal-Signature"];
         expect(signature).toMatch(/^sha256=[a-f0-9]{64}$/);
+        const expectedLegacy = await hmacSha256Hex(secret, payload);
+        expect(signature).toBe(`sha256=${expectedLegacy}`);
         return new Response("ok", { status: 200 });
       }
     );
 
     expect(delivered.success).toBe(true);
     expect(delivered.status).toBe(200);
+  });
+
+  it("sends X-Seal-Timestamped-Signature as t=,v1= over t.rawBody", async () => {
+    const url = "https://example.com/hook";
+    const secret = "test-secret";
+    const payload = JSON.stringify({ eventType: "document.sent", n: 1 });
+    const signedAtSeconds = 1_700_000_000;
+
+    const delivered = await deliverToWebhook(
+      url,
+      secret,
+      "document.sent",
+      payload,
+      crypto.randomUUID(),
+      async (_url, init) => {
+        const headers = init?.headers as Record<string, string>;
+        expect(init?.body).toBe(payload);
+
+        const legacy = headers?.["X-Seal-Signature"];
+        const expectedLegacy = await hmacSha256Hex(secret, payload);
+        expect(legacy).toBe(`sha256=${expectedLegacy}`);
+
+        const timestamped = headers?.["X-Seal-Timestamped-Signature"];
+        expect(timestamped).toMatch(/^t=\d+,v1=[a-f0-9]{64}$/);
+        const match = /^t=(\d+),v1=([a-f0-9]{64})$/.exec(timestamped ?? "");
+        expect(match).not.toBeNull();
+        expect(match?.[1]).toBe(String(signedAtSeconds));
+        const expectedV1 = await hmacSha256Hex(
+          secret,
+          `${signedAtSeconds}.${payload}`
+        );
+        expect(match?.[2]).toBe(expectedV1);
+
+        return new Response("ok", { status: 200 });
+      },
+      { signedAtSeconds }
+    );
+
+    expect(delivered.success).toBe(true);
+  });
+
+  it("keeps the same timestamped signature for a pinned attempt timestamp", async () => {
+    const secret = "whsec_retry";
+    const payload = '{"ok":true}';
+    const t = 1_714_000_000;
+    const first = await buildTimestampedWebhookSignature(secret, payload, t);
+    const second = await buildTimestampedWebhookSignature(secret, payload, t);
+    expect(first.headerValue).toBe(second.headerValue);
+    expect(first.headerValue).toBe(`t=${t},v1=${first.v1}`);
+    expect(first.v1).toBe(await hmacSha256Hex(secret, `${t}.${payload}`));
   });
 
   it("redacts webhook data when org egress.webhook_payload_mode is minimal (SEA-70)", async () => {

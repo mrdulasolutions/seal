@@ -171,13 +171,29 @@ export async function emitWebhookEvent(
   return { eventId, deliveryCount: values.length };
 }
 
+/**
+ * Stripe-style timestamped signature: `t=<unix seconds>,v1=<hex HMAC of `${t}.${rawBody}`>`.
+ * Sent as `X-Seal-Timestamped-Signature` alongside the legacy `X-Seal-Signature`.
+ * Each delivery attempt mints a fresh `t`; callers may pass `signedAtSeconds` to pin it.
+ */
+export async function buildTimestampedWebhookSignature(
+  secret: string,
+  payload: string,
+  signedAtSeconds: number = Math.floor(Date.now() / 1000)
+): Promise<{ headerValue: string; t: number; v1: string }> {
+  const t = signedAtSeconds;
+  const v1 = await hmacSha256(secret, `${t}.${payload}`);
+  return { headerValue: `t=${t},v1=${v1}`, t, v1 };
+}
+
 export async function deliverToWebhook(
   url: string,
   secret: string,
   eventType: string,
   payload: string,
   deliveryId: string,
-  fetchImpl = fetch
+  fetchImpl = fetch,
+  options: { signedAtSeconds?: number } = {}
 ): Promise<{
   success: boolean;
   status: number | null;
@@ -187,6 +203,11 @@ export async function deliverToWebhook(
   let response: Response | undefined;
   try {
     const signature = await hmacSha256(secret, payload);
+    const timestamped = await buildTimestampedWebhookSignature(
+      secret,
+      payload,
+      options.signedAtSeconds
+    );
     response = await fetchImpl(url, {
       method: "POST",
       headers: {
@@ -194,6 +215,7 @@ export async function deliverToWebhook(
         "X-Seal-Event": eventType,
         "X-Seal-Delivery-Id": deliveryId,
         "X-Seal-Signature": `sha256=${signature}`,
+        "X-Seal-Timestamped-Signature": timestamped.headerValue,
         "User-Agent": "Seal-Webhook/1.0",
       },
       body: payload,
